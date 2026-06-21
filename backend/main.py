@@ -1,11 +1,11 @@
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from summarizer import summarize
+from summarizer import summarize_stream
 
 app = FastAPI()
 
-# Allow React (running on port 5173) to call this API
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5174"],
@@ -16,15 +16,15 @@ app.add_middleware(
 class SummarizeRequest(BaseModel):
     text: str
 
-@app.post("/summarize")
-async def summarize_text(req: SummarizeRequest):
+@app.post("/summarize/stream")
+async def summarize_text_stream(req: SummarizeRequest):
     if not req.text.strip():
         raise HTTPException(status_code=400, detail="Text cannot be empty")
-    try:
-        result = summarize(req.text)
-        return result
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    return StreamingResponse(
+        summarize_stream(req.text),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
 
 @app.get("/health")
 def health():

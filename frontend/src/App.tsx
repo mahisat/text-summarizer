@@ -1,7 +1,6 @@
 import { useState } from "react";
 
-interface SummarizeResult {
-  summary: string;
+interface Meta {
   chain_used: "stuff" | "map_reduce";
   word_count_in: number;
   word_count_out: number;
@@ -9,7 +8,9 @@ interface SummarizeResult {
 
 export default function App() {
   const [text, setText] = useState<string>("");
-  const [result, setResult] = useState<SummarizeResult | null>(null);
+  const [summary, setSummary] = useState<string>("");
+  const [status, setStatus] = useState<string>("");
+  const [meta, setMeta] = useState<Meta | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string>("");
 
@@ -19,26 +20,59 @@ export default function App() {
     if (!text.trim()) return;
     setLoading(true);
     setError("");
-    setResult(null);
+    setSummary("");
+    setMeta(null);
+    setStatus("");
 
     try {
-      const res = await fetch("http://localhost:8000/summarize", {
+      const res = await fetch("http://localhost:8000/summarize/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
       });
+
       if (!res.ok) throw new Error("Server error. Check your API key.");
-      const data: SummarizeResult = await res.json();
-      setResult(data);
+      if (!res.body) throw new Error("No response body");
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() ?? "";
+
+        for (const line of lines) {
+          if (!line.startsWith("data: ")) continue;
+          const event = JSON.parse(line.slice(6));
+          if (event.type === "token") {
+            setSummary((prev) => prev + event.content);
+            setStatus("");
+          } else if (event.type === "status") {
+            setStatus(event.content);
+          } else if (event.type === "done") {
+            setMeta({
+              chain_used: event.chain_used,
+              word_count_in: event.word_count_in,
+              word_count_out: event.word_count_out,
+            });
+          }
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : "Unknown error");
     } finally {
       setLoading(false);
+      setStatus("");
     }
   }
 
-  const reduction = result
-    ? Math.round((1 - result.word_count_out / result.word_count_in) * 100)
+  const reduction = meta
+    ? Math.round((1 - meta.word_count_out / meta.word_count_in) * 100)
     : 0;
 
   return (
@@ -116,7 +150,13 @@ export default function App() {
         </div>
       )}
 
-      {result && (
+      {status && (
+        <p style={{ fontSize: 13, color: "#888", margin: "0 0 8px" }}>
+          {status}
+        </p>
+      )}
+
+      {summary && (
         <div
           style={{
             background: "#f8f9fa",
@@ -133,39 +173,41 @@ export default function App() {
             }}
           >
             <span style={{ fontWeight: 500, fontSize: 14 }}>Summary</span>
-            <span
+            {meta && (
+              <span
+                style={{
+                  fontSize: 12,
+                  background: "#e8f4e8",
+                  color: "#2d6a2d",
+                  padding: "2px 10px",
+                  borderRadius: 20,
+                }}
+              >
+                {meta.chain_used} chain · {reduction}% reduction
+              </span>
+            )}
+          </div>
+          <p style={{ margin: 0, fontSize: 15, lineHeight: 1.7 }}>{summary}</p>
+          {meta && (
+            <div
               style={{
-                fontSize: 12,
-                background: "#e8f4e8",
-                color: "#2d6a2d",
-                padding: "2px 10px",
-                borderRadius: 20,
+                marginTop: 12,
+                paddingTop: 10,
+                borderTop: "1px solid #e0e0e0",
+                display: "flex",
+                gap: 24,
+                fontSize: 13,
+                color: "#666",
               }}
             >
-              {result.chain_used} chain · {reduction}% reduction
-            </span>
-          </div>
-          <p style={{ margin: 0, fontSize: 15, lineHeight: 1.7 }}>
-            {result.summary}
-          </p>
-          <div
-            style={{
-              marginTop: 12,
-              paddingTop: 10,
-              borderTop: "1px solid #e0e0e0",
-              display: "flex",
-              gap: 24,
-              fontSize: 13,
-              color: "#666",
-            }}
-          >
-            <span>
-              Input: <strong>{result.word_count_in} words</strong>
-            </span>
-            <span>
-              Output: <strong>{result.word_count_out} words</strong>
-            </span>
-          </div>
+              <span>
+                Input: <strong>{meta.word_count_in} words</strong>
+              </span>
+              <span>
+                Output: <strong>{meta.word_count_out} words</strong>
+              </span>
+            </div>
+          )}
         </div>
       )}
     </div>
